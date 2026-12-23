@@ -302,6 +302,24 @@ class SQLiteCompiler(SQLGlotCompiler):
     def visit_Modulus(self, op, *, left, right):
         return self.f.anon.mod(left, right)
 
+    def visit_Round(self, op, *, arg, digits):
+        # SQLite's ROUND treats a negative number of digits as zero, so round
+        # to the left of the decimal point by scaling the value down and back up
+        if isinstance(op.digits, ops.Literal):
+            value = op.digits.value
+            if value is None or value >= 0:
+                return super().visit_Round(op, arg=arg, digits=digits)
+            factor = sge.Literal.number(f"1e{-value}")
+            result = self.f.round(arg / factor) * factor
+        else:
+            factor = self.f.power(10.0, -digits)
+            result = self.if_(
+                digits < 0,
+                self.f.round(arg / factor) * factor,
+                self.f.round(arg, digits),
+            )
+        return self.cast(result, op.dtype)
+
     def _temporal_truncate(self, func, arg, unit):
         if unit.short == "Q":
             return sge.Case(
